@@ -127,6 +127,10 @@
                     </StackPanel>
                 </GroupBox>
 
+                <GroupBox Header="Existing pipes">
+                    <CheckBox x:Name="cbTrim" Content="Shorten existing pipes if needed"
+                              ToolTip="Lets the picked pipe and the target pipe be cut back from their open ends (as well as lengthened) to make room for the fittings. Routes that don't need it are listed first; cut-backs show dashed red in the preview."/>
+                </GroupBox>
                 <CheckBox x:Name="insulationToggle" Content="Add matching insulation"
                           Margin="2,0,0,8"/>
             </StackPanel>

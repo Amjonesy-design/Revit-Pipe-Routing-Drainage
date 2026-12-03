@@ -348,6 +348,45 @@ def test_45_degree_drop_in_line():
     assert close((b[0] + d, b[1], b[2] - 0.025 * d), (4, 0, -1.0), 1e-6)
 
 
+def test_shorten_existing_pipe():
+    # Target barely ahead of the picked pipe's end: a 45/45 jog can't fit
+    # unless the picked pipe is cut back.
+    src = dg.Source((0, 0, 0), (1, 0), -0.025, 3.0)
+    tgt = dg.Target(dg.END_LINE, (0.6, 1.0, -0.6), (1, 0), -0.025, 3.0)
+    st = settings()
+    r = dg.solve(src, tgt, [45, -45], st, FakeFittings(), dg.PROFILE_DROP)
+    assert not r.ok and "Shorten" in r.reason, r.reason
+    st = settings(allow_trim=True)
+    r = dg.solve(src, tgt, [45, -45], st, FakeFittings(), dg.PROFILE_DROP)
+    assert r.ok, r.reason
+    assert r.trimmed > 0 and "shortens" in r.label
+    check_route(r, src, tgt, st)
+    # what is left of each pipe still holds its bend
+    assert 3.0 + r.source_extend >= ELBOW + 0.05 - 1e-9
+    assert 3.0 + r.target_extend >= ELBOW + 0.05 - 1e-9
+
+
+def test_trim_only_when_needed():
+    src = dg.Source((0, 0, 0), (1, 0), -0.025, 3.0)
+    tgt = dg.Target(dg.END_LINE, (8, 1, -1.5), (1, 0), -0.025, 3.0)
+    r = dg.solve(src, tgt, [45, -45], settings(allow_trim=True),
+                 FakeFittings(), dg.PROFILE_DROP)
+    assert r.ok and r.trimmed == 0, (r.reason, r.source_extend)
+
+
+def test_shorten_stack_when_route_arrives_low():
+    # Route reaches the stack below its open (top) end: cut the stack down.
+    stack = dg.Target(dg.END_VERTICAL, (3, 0, -0.01), up=1, length=3.0)
+    src = dg.Source((0, 0, 0), (1, 0), -0.025, 3.0)
+    r = dg.solve(src, stack, [], settings(), FakeFittings(), dg.PROFILE_FALL)
+    assert not r.ok
+    st = settings(allow_trim=True)
+    r = dg.solve(src, stack, [], st, FakeFittings(), dg.PROFILE_FALL)
+    assert r.ok, r.reason
+    assert r.target_extend < 0
+    check_route(r, src, stack, st)
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):

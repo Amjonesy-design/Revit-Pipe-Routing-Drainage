@@ -127,6 +127,8 @@ END_PICK_FRACTION = 0.25    # ... or within this fraction of the pipe length
 PROBE_OFFSET_FT = 30.0      # test fittings are made this far from your model
 JOIN_TOLERANCE_FT = 0.001   # connectors closer than this count as touching
 
+SLOPED = 1e-4               # a fall flatter than this counts as level
+
 DEG = u"\u00b0"
 XAML_FILE = os.path.join(_HERE, "ui.xaml")
 SERVICE = svc.PipeService()
@@ -445,10 +447,30 @@ class DrainageContext(object):
         """+1 if water should flow towards the target, -1 if back."""
         if mode == MODE_JUNCTION:
             return 1
+        # 1. The picked pipe's own fall: water runs downhill in it.
+        source_flow = self.source_flow()
+        if source_flow:
+            return source_flow
         if self.end_connector is None:
             return 1
+        # 2. The target pipe's fall.
+        target = self.end_target()
+        if target.kind == dg.END_LINE and abs(target.slope) > SLOPED:
+            return 1 if target.slope < 0 else -1
+        # 3. Whichever end is lower.
         dz = self.end_connector.Origin.Z - self.origin.Z
         return -1 if dz > rc.mm_to_internal(LEVEL_TOLERANCE_MM) else 1
+
+    def source_flow(self):
+        """
+        +1 if the picked pipe falls towards its open end (water flows out
+        of it into the route), -1 if it falls away from it (water flows
+        into it), 0 if it is level or vertical.
+        """
+        src = self.source
+        if src.kind == dg.END_LINE and abs(src.slope) > SLOPED:
+            return 1 if src.slope < 0 else -1
+        return 0
 
     # -- which elbows are possible? ----------------------------------------
     def evaluate_angle(self, degrees, vertical=False):
@@ -780,6 +802,7 @@ class DrainageDialog(forms.WPFWindow):
         self.status = c("statusText")
         self.accept_button = c("acceptButton")
         self.insulation_toggle = c("insulationToggle")
+        self.cb_trim = c("cbTrim")
 
         # --- Connect to -----------------------------------------------------
         self.rb_end.IsEnabled = ctx.end_connector is not None
@@ -856,6 +879,7 @@ class DrainageDialog(forms.WPFWindow):
         self.custom_box.IsEnabled = ok
         self.cb_custom.ToolTip = tip
         self.cb_auto.IsChecked = True
+        self.cb_trim.IsChecked = True
 
         # --- Fixed summary lines ---------------------------------------------
         c("systemText").Text = ctx.system_name
@@ -876,7 +900,8 @@ class DrainageDialog(forms.WPFWindow):
                         self.rb_drop_45):
             control.Checked += self._on_change
         for control in [box for _, box in self.angle_boxes] + [
-                self.cb_custom, self.cb_auto, self.flip, self.cb_reverse]:
+                self.cb_custom, self.cb_auto, self.flip, self.cb_reverse,
+                self.cb_trim]:
             control.Checked += self._on_change
             control.Unchecked += self._on_change
         self.junction_combo.SelectionChanged += self._on_change
@@ -1034,7 +1059,8 @@ class DrainageDialog(forms.WPFWindow):
                 rc.mm_to_internal(LEVEL_TOLERANCE_MM),
                 rc.mm_to_internal(LINE_TOLERANCE_MM), ctx.fmt,
                 dg.DROP_45 if self.rb_drop_45.IsChecked == True
-                else dg.DROP_VERTICAL)
+                else dg.DROP_VERTICAL,
+                self.cb_trim.IsChecked == True)
             self.settings = st
             try:
                 routes = dg.route_options(ctx.source, self.target, st,
@@ -1070,8 +1096,11 @@ class DrainageDialog(forms.WPFWindow):
     def _show(self, route):
         ctx = self.ctx
         self.route = route
+        warning = self._flow_warning()
         if not route.ok:
             self.status.Text = u"Not possible: " + route.reason
+            if warning:
+                self.status.Text += u"\n" + warning[0]
             self.status.Foreground = Brushes.Firebrick
         else:
             self.status.Text = u"OK - {0}. Press Accept to create the " \
@@ -1084,6 +1113,19 @@ class DrainageDialog(forms.WPFWindow):
             draw_preview(self.canvas, ctx, route, self.target, flow)
         except Exception:
             ctx.log.add("Preview error", traceback.format_exc())
+
+    def _flow_warning(self):
+        """A note if 'Water flows' disagrees with the picked pipe's fall."""
+        if self.settings is None or self.mode == MODE_JUNCTION:
+            return []
+        natural = self.ctx.source_flow()
+        if natural and natural != self.settings.flow:
+            return [u"CHECK 'Water flows': the picked pipe falls {0} its "
+                    u"open end, so water in it flows {1}.".format(
+                        "towards" if natural > 0 else "away from",
+                        "out into the new route" if natural > 0 else
+                        "into it from the new route")]
+        return []
 
     def _summary(self, route):
         ctx = self.ctx
@@ -1104,7 +1146,8 @@ class DrainageDialog(forms.WPFWindow):
             for name in ("fallText", "levelsText", "elbowText",
                          "countsText"):
                 c(name).Text = "-"
-            c("notesText").Text = u"\n".join(ctx.notes) or "-"
+            c("notesText").Text = u"\n".join(
+                self._flow_warning() + list(ctx.notes)) or "-"
             return
         if route.union:
             fall = u"As the existing pipes"
@@ -1138,7 +1181,7 @@ class DrainageDialog(forms.WPFWindow):
         c("countsText").Text = u"{0} new pipe(s), {1} fitting(s), {2} of " \
             u"new pipe".format(route.pipe_count, route.fitting_count,
                                ctx.fmt(route.new_length))
-        notes = list(ctx.notes) + list(route.notes)
+        notes = self._flow_warning() + list(ctx.notes) + list(route.notes)
         c("notesText").Text = u"\n".join(notes) if notes else "-"
 
 
@@ -1230,7 +1273,10 @@ def draw_preview(canvas, ctx, route, target, flow=1):
     width = float(canvas.Width)
     height = float(canvas.Height)
     plan_h = height * 0.56
-    _draw_plan(canvas, ctx, route, target, 0.0, width, plan_h)
+    half = width / 2.0
+    _draw_plan(canvas, ctx, route, target, 0.0, 0.0, half, plan_h)
+    _draw_3d(canvas, ctx, route, target, half, 0.0, half, plan_h)
+    _line(canvas, (half, 0), (half, plan_h), Brushes.LightGray, 1)
     _line(canvas, (0, plan_h), (width, plan_h), Brushes.LightGray, 1)
     _draw_section(canvas, ctx, route, target, plan_h, width, height - plan_h,
                   flow)
@@ -1244,7 +1290,7 @@ def _target_point(ctx, target):
     return ctx.pick_point
 
 
-def _draw_plan(canvas, ctx, route, target, top, width, height):
+def _draw_plan(canvas, ctx, route, target, left, top, width, height):
     view = ctx.view
     if ctx.view_kind == "plan":
         ax, ay = view.RightDirection, view.UpDirection
@@ -1281,12 +1327,12 @@ def _draw_plan(canvas, ctx, route, target, top, width, height):
                     j.Add(d.Multiply(stub * 1.5)))
     if tgt_line:
         items += list(tgt_line)
-    screen2, _ = _fit([flat2(p) for p in items], 0.0, top, width, height)
+    screen2, _ = _fit([flat2(p) for p in items], left, top, width, height)
 
     def screen(p):
         return screen2(flat2(p))
 
-    _text(canvas, "Plan", 6, top + 4, Brushes.DimGray, True)
+    _text(canvas, "Plan", left + 6, top + 4, Brushes.DimGray, True)
     good = Brushes.SteelBlue
     bad = Brushes.Firebrick
     # Existing pipes
@@ -1324,6 +1370,12 @@ def _draw_plan(canvas, ctx, route, target, top, width, height):
                 else:
                     _square(canvas, screen(a), 5, Brushes.Purple,
                             Brushes.Plum)
+                continue
+            if _is_cut_back(route, kinds, i):
+                _line(canvas, screen(a), screen(b), Brushes.Tomato, 5, True)
+                pa, pb = screen(a), screen(b)
+                _text(canvas, u"cut back", (pa[0] + pb[0]) / 2 - 20,
+                      (pa[1] + pb[1]) / 2 + 6, Brushes.Tomato, True)
                 continue
             brush = good if kind == "route" else Brushes.LightSteelBlue
             _line(canvas, screen(a), screen(b), brush, 5)
@@ -1371,6 +1423,118 @@ def _draw_plan(canvas, ctx, route, target, top, width, height):
                       Brushes.DarkOrange, True)
     else:
         _line(canvas, screen(origin), screen(tpoint), bad, 1.5, True)
+
+
+def _is_cut_back(route, kinds, i):
+    """Is piece i the part of an existing pipe that gets cut off?"""
+    if i == 0 and kinds and kinds[0] == "source" and \
+            route.source_extend < -1e-9:
+        return True
+    if i == len(kinds) - 1 and kinds[-1] == "target" and \
+            route.target_extend < -1e-9:
+        return True
+    return False
+
+
+def _view_axes_3d(ctx):
+    """
+    Screen right / up for the 3D sketch: the active 3D view's own
+    orientation, or else an isometric view from the bottom right of the
+    plan (as the plan is shown).
+    """
+    view = ctx.view
+    if ctx.view_kind == "3d":
+        return view.RightDirection, view.UpDirection, u"3D (as your view)"
+    if ctx.view_kind == "plan":
+        right, up = view.RightDirection, view.UpDirection
+    else:
+        right, up = DB.XYZ.BasisX, DB.XYZ.BasisY
+    right = DB.XYZ(right.X, right.Y, 0.0).Normalize()
+    up = DB.XYZ(up.X, up.Y, 0.0).Normalize()
+    eye = right.Subtract(up).Add(DB.XYZ.BasisZ.Multiply(1.15)).Normalize()
+    forward = eye.Negate()
+    ax = forward.CrossProduct(DB.XYZ.BasisZ).Normalize()
+    ay = ax.CrossProduct(forward).Normalize()
+    return ax, ay, u"3D (isometric)"
+
+
+def _draw_3d(canvas, ctx, route, target, left, top, width, height):
+    ax, ay, title = _view_axes_3d(ctx)
+    origin = ctx.origin
+
+    def flat2(p):
+        if not isinstance(p, DB.XYZ):
+            p = xyz(p)
+        w = p.Subtract(origin)
+        return (w.DotProduct(ax), w.DotProduct(ay))
+
+    ok = route is not None and route.ok
+    nodes = [xyz(n) for n in route.nodes] if ok else []
+    tpoint = _target_point(ctx, target)
+    if ok and route.junction:
+        tpoint = xyz(route.junction)
+    stub = 0.25 * max([tpoint.DistanceTo(origin)] +
+                      [n.DistanceTo(origin) for n in nodes] + [1e-3])
+    src_body = origin.Subtract(ctx.u_real.Multiply(stub))
+    tgt_body = None
+    if target is not None:
+        if target.kind in (dg.END_LINE, dg.END_VERTICAL):
+            out = ctx.end_connector.CoordinateSystem.BasisZ.Normalize()
+            tgt_body = (tpoint, tpoint.Subtract(out.Multiply(stub)))
+        elif target.kind == dg.END_MAIN:
+            m = DB.XYZ(target.direction[0], target.direction[1],
+                       target.slope).Normalize()
+            tgt_body = (tpoint.Subtract(m.Multiply(stub * 1.5)),
+                        tpoint.Add(m.Multiply(stub * 1.5)))
+        else:
+            tgt_body = (tpoint.Add(DB.XYZ.BasisZ.Multiply(stub)),
+                        tpoint.Subtract(DB.XYZ.BasisZ.Multiply(stub)))
+    items = [origin, tpoint, src_body] + nodes + (list(tgt_body)
+                                                  if tgt_body else [])
+    screen2, _ = _fit([flat2(p) for p in items], left, top, width, height)
+
+    def screen(p):
+        return screen2(flat2(p))
+
+    _text(canvas, title, left + 6, top + 4, Brushes.DimGray, True)
+    _line(canvas, screen(src_body), screen(origin), Brushes.Gray, 7)
+    sx, sy = screen(src_body)
+    _text(canvas, u"Picked", sx - 18, sy + 6, Brushes.DimGray)
+    if tgt_body:
+        _line(canvas, screen(tgt_body[0]), screen(tgt_body[1]), Brushes.Gray,
+              7)
+        tx, ty = screen(tgt_body[1])
+        _text(canvas, u"Target", tx - 18, ty + 6, Brushes.DimGray)
+    if not ok:
+        _line(canvas, screen(origin), screen(tpoint), Brushes.Firebrick, 1.5,
+              True)
+        return
+    kinds = route.piece_kinds
+    for i in range(len(nodes) - 1):
+        kind = kinds[i] if i < len(kinds) else "route"
+        a, b = nodes[i], nodes[i + 1]
+        if _is_cut_back(route, kinds, i):
+            _line(canvas, screen(a), screen(b), Brushes.Tomato, 5, True)
+            continue
+        if kind == "drop":
+            brush = Brushes.Purple
+        elif kind == "route":
+            brush = Brushes.SteelBlue
+        else:
+            brush = Brushes.LightSteelBlue
+        _line(canvas, screen(a), screen(b), brush, 5)
+    for index, kind, angle in route.fittings:
+        centre = screen(xyz(route.points[index]))
+        if kind == "tee":
+            _circle(canvas, centre, 6, Brushes.DarkGreen, Brushes.LightGreen)
+        else:
+            _circle(canvas, centre, 5, Brushes.DarkOrange, Brushes.Orange)
+    # A small "up" arrow so the orientation is clear.
+    bx, by = left + width - 18, top + height - 14
+    _line(canvas, (bx, by), (bx, by - 22), Brushes.DimGray, 1.5)
+    _line(canvas, (bx - 4, by - 16), (bx, by - 22), Brushes.DimGray, 1.5)
+    _line(canvas, (bx + 4, by - 16), (bx, by - 22), Brushes.DimGray, 1.5)
+    _text(canvas, u"up", bx - 26, by - 18, Brushes.DimGray)
 
 
 def _draw_section(canvas, ctx, route, target, top, width, height, flow):
@@ -1423,6 +1587,9 @@ def _draw_section(canvas, ctx, route, target, top, width, height, flow):
     for i in range(len(pts) - 1):
         kind = kinds[i] if i < len(kinds) else "route"
         a, b = screen(pts[i]), screen(pts[i + 1])
+        if _is_cut_back(route, kinds, i):
+            _line(canvas, a, b, Brushes.Tomato, 4, True)
+            continue
         brush = good if kind in ("route", "drop") else Brushes.LightSteelBlue
         _line(canvas, a, b, brush, 4)
         if kind == "route" and abs(b[0] - a[0]) > 50:
@@ -1529,16 +1696,22 @@ def create_route(ctx, route, mode, log, copy_insulation=True):
         t.Start()
         handler = rc.attach_quiet_failures(t, messages)  # noqa: F841
 
-        if route.source_extend > 1e-9:
+        # Lengthen (or, if negative, shorten) the existing pipes along their
+        # own lines.
+        if abs(route.source_extend) > 1e-9:
             new_end = ctx.origin.Add(ctx.u_real.Multiply(route.source_extend))
             move_pipe_end(ctx.pipe, ctx.origin, new_end)
-            log.add("Lengthened picked pipe by", ctx.fmt(route.source_extend))
-        if mode == MODE_END and route.target_extend > 1e-9:
+            log.add("Picked pipe {0} by".format(
+                "lengthened" if route.source_extend > 0 else "shortened"),
+                ctx.fmt(abs(route.source_extend)))
+        if mode == MODE_END and abs(route.target_extend) > 1e-9:
             tc = ctx.end_connector
             out = tc.CoordinateSystem.BasisZ.Normalize()
             new_end = tc.Origin.Add(out.Multiply(route.target_extend))
             move_pipe_end(ctx.target_pipe, tc.Origin, new_end)
-            log.add("Lengthened target pipe by", ctx.fmt(route.target_extend))
+            log.add("Target pipe {0} by".format(
+                "lengthened" if route.target_extend > 0 else "shortened"),
+                ctx.fmt(abs(route.target_extend)))
         doc.Regenerate()
 
         points = [xyz(p) for p in route.points]

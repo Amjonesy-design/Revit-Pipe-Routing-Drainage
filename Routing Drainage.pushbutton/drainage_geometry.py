@@ -231,6 +231,9 @@ class Settings(object):
     slope_range  (flattest, steepest) allowed when the fall is adjusted
     drop_at      DROP_START or DROP_END
     drop_kind    DROP_VERTICAL or DROP_45
+    allow_trim   True = the picked / target pipes may also be SHORTENED
+                 (cut back from their open ends) when that makes room for
+                 the fittings. Routes that don't need it are preferred.
     min_len      shortest straight pipe allowed between fittings
     flip         True = keep the bends near the target
     level_tol    a height mismatch this small is absorbed by the fall
@@ -241,12 +244,13 @@ class Settings(object):
     def __init__(self, slope, flow=1, slope_range=(0.0, 1.0),
                  drop_at=DROP_END, min_len=0.164, flip=False,
                  level_tol=0.0066, line_tol=0.0033, fmt=None,
-                 drop_kind=DROP_VERTICAL):
+                 drop_kind=DROP_VERTICAL, allow_trim=False):
         self.slope = abs(slope)
         self.flow = 1 if flow >= 0 else -1
         self.slope_range = slope_range
         self.drop_at = drop_at
         self.drop_kind = drop_kind
+        self.allow_trim = allow_trim
         self.min_len = min_len
         self.flip = flip
         self.level_tol = level_tol
@@ -295,8 +299,10 @@ class Route(object):
     points          (x, y, z) where fittings go; new pipes run between them
     fittings        (point index, kind, angle) - kind "elbow", "tee",
                     "union"
-    source_extend   how far the picked pipe is lengthened (true length)
-    target_extend   how far the target pipe is lengthened (true length)
+    source_extend   how far the picked pipe is lengthened (true length;
+                    negative = shortened)
+    target_extend   how far the target pipe is lengthened (negative =
+                    shortened)
     junction        (x, y, z) of the junction, or None
     nodes           every point from the picked pipe's open end to the
                     target, for drawing (with kinds of the pieces between)
@@ -330,12 +336,17 @@ class Route(object):
         return max(len(self.points) - 1, 0)
 
     @property
+    def trimmed(self):
+        """How much existing pipe is cut back in total."""
+        return max(-self.source_extend, 0.0) + max(-self.target_extend, 0.0)
+
+    @property
     def fitting_count(self):
         return len(self.fittings)
 
     @property
     def new_length(self):
-        total = self.source_extend + self.target_extend
+        total = max(self.source_extend, 0.0) + max(self.target_extend, 0.0)
         for i in range(len(self.points) - 1):
             total += _dist3(self.points[i], self.points[i + 1])
         return total
@@ -448,7 +459,9 @@ def _solve_lengths(dirs, mins, goal, kinds, settings, slide=None):
     vdirs = list(dirs)
     lows = list(mins)
     highs = [INF] * n
-    prefs = list(mins)
+    # Fixed legs sit at their minimum, but an existing pipe is only
+    # shortened when nothing else works.
+    prefs = [max(v, 0.0) for v in mins]
     if slide is not None:
         sdir, lo, hi, pref = slide
         vdirs.append((-sdir[0], -sdir[1]))
@@ -488,11 +501,13 @@ def _solve_lengths(dirs, mins, goal, kinds, settings, slide=None):
     if fits:
         def key(v):
             k1 = abs(v[n] - prefs[n]) if slide is not None else 0.0
+            cut = sum(max(-v[i], 0.0) for i in range(n))
             if settings.flip:
-                k2 = v[n - 1] - lows[n - 1]
+                k2 = abs(v[n - 1] - prefs[n - 1])
             else:
-                k2 = v[0] - lows[0]
-            return (round(k1, 4), round(k2, 4), sum(v[:n]))
+                k2 = abs(v[0] - prefs[0])
+            return (round(cut, 4), round(k1, 4), round(k2, 4),
+                    sum(max(x, 0.0) for x in v[:n]))
         best = min(fits, key=key)
         return best[:n], (best[n] if slide is not None else None)
 
@@ -507,17 +522,27 @@ def _solve_lengths(dirs, mins, goal, kinds, settings, slide=None):
                     "nearer to where the junction should go.")
     kind = kinds[worst]
     if worst == 0 and kind == "source":
-        if val < -1e-9:
+        if val < -1e-9 and settings.allow_trim:
+            why = ("The picked pipe would have to be shortened by {0}, which "
+                   "would leave too little of it for the fittings.".format(
+                       fmt(-val)))
+        elif val < -1e-9:
             why = ("The route would have to start behind the open end of the "
-                   "picked pipe.")
+                   "picked pipe. Tick 'Shorten existing pipes if needed' to "
+                   "allow it to be cut back.")
         else:
             why = ("There isn't enough room after the open end of the picked "
                    "pipe for the fittings ({0} available, {1} needed).".format(
                        fmt(val), fmt(lows[worst])))
     elif worst == n - 1 and kind == "target":
-        if val < -1e-9:
+        if val < -1e-9 and settings.allow_trim:
+            why = ("The target pipe would have to be shortened by {0}, which "
+                   "would leave too little of it for the fittings.".format(
+                       fmt(-val)))
+        elif val < -1e-9:
             why = ("The route would have to finish inside the target pipe "
-                   "(past its open end).")
+                   "(past its open end). Tick 'Shorten existing pipes if "
+                   "needed' to allow it to be cut back.")
         else:
             why = ("There isn't enough room before the target pipe for the "
                    "fittings ({0} available, {1} needed).".format(
@@ -641,9 +666,11 @@ def _solve(route, src, tgt, turns, st, fit, profile):
 
     def leg_min(kind, start_eat, end_eat):
         if kind == "source":
-            return max(0.0, end_eat + st.min_len - src.length)
+            v = end_eat + st.min_len - src.length
+            return v if st.allow_trim else max(0.0, v)
         if kind == "target":
-            return max(0.0, start_eat + st.min_len - tgt.length)
+            v = start_eat + st.min_len - tgt.length
+            return v if st.allow_trim else max(0.0, v)
         return start_eat + end_eat + st.min_len
 
     def eats(i):
@@ -712,12 +739,14 @@ def _solve(route, src, tgt, turns, st, fit, profile):
         for i in range(n):
             if split is not None and split[0] == i:
                 pre_kind, post_kind, pre_min, post_min = split[1:5]
+                # As close to its end as allowed, without cutting back an
+                # existing pipe unless the leg is too short otherwise.
                 if st.drop_at == DROP_START:
-                    pre_len = pre_min
-                    post_len = lengths[i] - pre_min
+                    pre_len = min(max(pre_min, 0.0), lengths[i] - post_min)
+                    post_len = lengths[i] - pre_len
                 else:
-                    post_len = post_min
-                    pre_len = lengths[i] - post_min
+                    post_len = min(max(post_min, 0.0), lengths[i] - pre_min)
+                    pre_len = lengths[i] - post_len
                 pieces.append((pre_kind, dirs[i], pre_len))
                 pieces.append(("drop", dirs[i], 0.0))
                 pieces.append((post_kind, dirs[i], post_len))
@@ -740,12 +769,7 @@ def _solve(route, src, tgt, turns, st, fit, profile):
                 gg = -need / (flow * route_len)
                 flat_g, steep_g = st.slope_range
                 if gg < -1e-9:
-                    raise _Fail(
-                        u"The water would have to run uphill: the target "
-                        u"end is {0} {1} than it could be. Check which way "
-                        u"the water flows, or use other ends.".format(
-                            st.fmt(abs(gg) * route_len),
-                            "higher" if flow > 0 else "lower"))
+                    raise _Fail(_uphill(st, abs(gg) * route_len, None))
                 gg = max(gg, 0.0)
                 if gg < flat_g * (1 - 1e-6) - 1e-12:
                     raise _Fail(
@@ -762,12 +786,7 @@ def _solve(route, src, tgt, turns, st, fit, profile):
             else:
                 D = need + flow * g * route_len
                 if D * flow > st.level_tol:
-                    raise _Fail(
-                        u"The target is {0} too high for a {1} fall over "
-                        u"this route, so the water would run uphill. Choose "
-                        u"a flatter fall or the 'fall adjusted' option, or "
-                        u"check which way the water flows.".format(
-                            st.fmt(abs(D)), ratio_text(g)))
+                    raise _Fail(_uphill(st, abs(D), g))
                 if drop is None:
                     if abs(D) <= st.level_tol and route_len > 1e-9:
                         gg = -need / (flow * route_len)
@@ -842,14 +861,15 @@ def _solve(route, src, tgt, turns, st, fit, profile):
     src_ext_v = 0.0
     if src.kind == END_VERTICAL:
         src_ext_v = (z0 - S[2]) * src.up
-        if src_ext_v < -st.line_tol:
+        if src_ext_v < -st.line_tol and not st.allow_trim:
             raise _Fail(
-                u"At this fall the route would have to leave the stack {0} "
-                u"inside it ({1} {2} its open end). Pick the stack's other "
-                u"end, or change the fall.".format(
-                    "from", st.fmt(abs(z0 - S[2])),
-                    "below" if z0 < S[2] else "above"))
-        src_ext_v = max(src_ext_v, 0.0)
+                u"At this fall the route would have to leave the stack from "
+                u"inside it ({0} {1} its open end). Tick 'Shorten existing "
+                u"pipes if needed', pick the stack's other end, or change "
+                u"the fall.".format(st.fmt(abs(z0 - S[2])),
+                                    "below" if z0 < S[2] else "above"))
+        if not st.allow_trim:
+            src_ext_v = max(src_ext_v, 0.0)
         if src.length + src_ext_v < e_start + st.min_len - 1e-9:
             raise _Fail("The stack you picked is too short for the bend at "
                         "its end.")
@@ -891,14 +911,16 @@ def _solve(route, src, tgt, turns, st, fit, profile):
         route.junction = end
     elif tgt.kind == END_VERTICAL:
         tgt_ext = (end[2] - tgt.point[2]) * tgt.up
-        if tgt_ext < -st.line_tol:
+        if tgt_ext < -st.line_tol and not st.allow_trim:
             raise _Fail(
                 u"At this fall the route reaches the stack {0} {1} its open "
-                u"end, so it would have to finish inside the stack. Pick the "
-                u"stack's other end, or change the fall.".format(
+                u"end, so it would have to finish inside the stack. Tick "
+                u"'Shorten existing pipes if needed', pick the stack's other "
+                u"end, or change the fall.".format(
                     st.fmt(abs(end[2] - tgt.point[2])),
                     "below" if end[2] < tgt.point[2] else "above"))
-        tgt_ext = max(tgt_ext, 0.0)
+        if not st.allow_trim:
+            tgt_ext = max(tgt_ext, 0.0)
         if tgt.length + tgt_ext < e_end + st.min_len - 1e-9:
             raise _Fail("The target stack is too short for the bend at its "
                         "end.")
@@ -967,21 +989,36 @@ def _solve(route, src, tgt, turns, st, fit, profile):
     route.nodes = nodes
     route.piece_kinds = piece_kinds
     # Lengthened pipes (true lengths along their own lines)
+    # (negative = the pipe is shortened)
     if piece_kinds[0] == "source":
-        route.source_extend = _dist3(nodes[0], nodes[1])
+        route.source_extend = pieces[0][2] * math.sqrt(1 + src.slope ** 2)
     else:
         route.source_extend = src_ext_v
     if piece_kinds[-1] == "target":
-        route.target_extend = _dist3(nodes[-2], nodes[-1])
+        route.target_extend = pieces[-1][2] * math.sqrt(1 + tgt.slope ** 2)
     else:
         route.target_extend = tgt_ext
-    if src.kind == END_VERTICAL and src_ext_v > 1e-9:
+    if src.kind == END_VERTICAL and abs(src_ext_v) > 1e-9:
         route.nodes = [S] + nodes
         route.piece_kinds = ["source"] + piece_kinds
-    if tgt.kind == END_VERTICAL and tgt_ext > 1e-9:
+    if tgt.kind == END_VERTICAL and abs(tgt_ext) > 1e-9:
         route.nodes = route.nodes + [tgt.point]
         route.piece_kinds = route.piece_kinds + ["target"]
     _notes(route, st, tgt)
+
+
+def _uphill(st, height, slope):
+    """Plain-English 'the water would run uphill' message."""
+    if st.flow > 0:
+        where = u"too high: water has to fall from the picked pipe to the " \
+                u"target"
+    else:
+        where = u"too low: water has to fall from the target back to the " \
+                u"picked pipe"
+    fall = u" at {0}".format(ratio_text(slope)) if slope else u""
+    return (u"The target end is {0} {1}{2}, so it would run uphill. Choose a "
+            u"flatter fall, check 'Water flows', or move one of the pipes "
+            u"in Revit.".format(st.fmt(height), where, fall))
 
 
 def _drop_shape(st, d2, slope):
@@ -1112,12 +1149,14 @@ def _solve_inline(route, src, tgt, st, fit, profile):
 
 def _notes(route, st, tgt):
     fmt = st.fmt
-    if route.source_extend > 1e-9:
-        route.notes.append(u"The picked pipe is lengthened by {0}.".format(
-            fmt(route.source_extend)))
-    if route.target_extend > 1e-9:
-        route.notes.append(u"The target pipe is lengthened by {0}.".format(
-            fmt(route.target_extend)))
+    for value, what in ((route.source_extend, u"picked"),
+                        (route.target_extend, u"target")):
+        if value > 1e-9:
+            route.notes.append(u"The {0} pipe is lengthened by {1}.".format(
+                what, fmt(value)))
+        elif value < -1e-9:
+            route.notes.append(u"The {0} pipe is SHORTENED by {1} to make "
+                               u"room.".format(what, fmt(-value)))
     if route.drop:
         route.notes.append(u"{0} drop of {1} near the {2}.".format(
             u"45" + DEG if route.drop_kind == DROP_45 else u"Vertical",
@@ -1164,6 +1203,8 @@ def _label(route, src, tgt, st):
     else:
         parts.append(ratio_text(route.slope if route.slope is not None
                                 else st.slope))
+    if route.ok and route.trimmed > 1e-6:
+        parts.append(u"shortens existing pipe")
     if tgt.kind == END_MAIN:
         parts.append(u"{0}{1} junction".format(_num(tgt.angle, 1), DEG))
     elif tgt.kind == END_STACK:
@@ -1205,7 +1246,9 @@ def route_options(source, target, settings, fittings, allowed, auto=True,
 
     good = [r for r in routes if r.ok]
     bad = [r for r in routes if not r.ok]
-    good.sort(key=lambda r: (r.fitting_count, round(r.new_length, 4),
+    # Routes that leave the existing pipes alone come first.
+    good.sort(key=lambda r: (r.trimmed > 1e-6, r.fitting_count,
+                             round(r.new_length, 4),
                              r.profile != PROFILE_ADJUST))
     unique = []
     seen = []

@@ -31,8 +31,17 @@ Works with Revit 2023 - 2027 on pyRevit (IronPython 2.7 or CPython 3).
 4. When both ends are at fixed levels the list shows routes both ways:
    * **fall adjusted to suit** (between 1:40 and 1:100 by default), and
    * **fall kept + a drop** near the picked pipe or near the target.
-5. Click a route to preview it in plan and long section, then **Accept**.
-   One Ctrl+Z undoes everything.
+5. Tick **Shorten existing pipes if needed** (on by default) to let the
+   picked and target pipes be cut back, as well as lengthened, to make room
+   for fittings. Routes that don't need it are listed first; cut-backs show
+   dashed red in the preview.
+6. Click a route to preview it in plan, 3D (your 3D view's angle, or
+   isometric) and long section, then **Accept**. One Ctrl+Z undoes
+   everything.
+
+"Water flows" defaults to the way the picked pipe falls (then the target
+pipe's fall, then whichever end is lower). If you change it against the
+picked pipe's fall, the dialog warns you.
 
 Shift+click the button to print a detailed log to the pyRevit output
 window (useful when reporting a problem).
