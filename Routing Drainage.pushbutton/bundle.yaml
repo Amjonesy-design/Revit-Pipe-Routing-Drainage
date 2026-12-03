@@ -1,0 +1,16 @@
+# bundle.yaml - the button's name, tooltip and author, as shown in Revit.
+# (pyRevit reads this file when it builds the ribbon.)
+title: "Routing\nDrainage"
+tooltip: >-
+  Connect drainage pipework while keeping it on a fall. Pick the pipe to
+  route from (near its open end), then the pipe to connect into: near its
+  open end, or where a junction (Y-branch / tee) into its side should go.
+  Every new pipe falls at the gradient you choose (as the picked pipe, 1:40,
+  1:60, 1:80, 1:100 or custom), in the direction the water flows; stacks and
+  drops stay truly vertical. Where the levels don't match, routes are offered
+  with the fall adjusted to suit, or with the fall kept plus a vertical or
+  45-degree drop.
+  Uses only the fittings set up in the pipe types' Routing Preferences.
+  Preview in plan and long section before accepting. One Ctrl+Z undoes it.
+  Shift+click to print a detailed log to the pyRevit output window.
+author: Routing

@@ -1,0 +1,209 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Routing Drainage"
+        Width="1040" Height="760" MinWidth="900" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="False" ResizeMode="CanResizeWithGrip"
+        FontFamily="Segoe UI" FontSize="12">
+    <Window.Resources>
+        <Style TargetType="GroupBox">
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="Padding" Value="6,4,6,6"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Margin" Value="0,2,0,2"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Margin" Value="0,2,10,2"/>
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,2,8,2"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+        </Style>
+        <Style x:Key="Value" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,2"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="10">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="330"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- ================= Left: the choices ================= -->
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto"
+                      Margin="0,0,10,0">
+            <StackPanel>
+                <GroupBox Header="Connect to">
+                    <StackPanel>
+                        <RadioButton x:Name="rbEnd" GroupName="connect"
+                                     Content="The open end of the target pipe"/>
+                        <RadioButton x:Name="rbJunction" GroupName="connect"
+                                     Content="A junction into the side of the target pipe"/>
+                        <StackPanel Orientation="Horizontal" Margin="20,4,0,0">
+                            <TextBlock Text="Junction angle:" VerticalAlignment="Center"
+                                       Margin="0,0,6,0"/>
+                            <ComboBox x:Name="junctionCombo" Width="170"/>
+                        </StackPanel>
+                        <CheckBox x:Name="cbReverseMain" Margin="20,4,0,0"
+                                  Content="The target pipe flows the other way"
+                                  ToolTip="Normally the water in the target pipe is taken to flow downhill. Tick this if it is level and flows the other way."/>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Water flows">
+                    <StackPanel>
+                        <RadioButton x:Name="rbFlowTarget" GroupName="flow"
+                                     Content="From the picked pipe towards the target"/>
+                        <RadioButton x:Name="rbFlowSource" GroupName="flow"
+                                     Content="From the target towards the picked pipe"/>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Fall of the new pipes">
+                    <StackPanel>
+                        <ComboBox x:Name="slopeCombo"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Custom fall  1 :" VerticalAlignment="Center"
+                                       Margin="0,0,6,0"/>
+                            <TextBox x:Name="slopeBox" Width="60" Text="50"/>
+                        </StackPanel>
+                        <TextBlock Margin="0,10,0,2" TextWrapping="Wrap" FontWeight="SemiBold"
+                                   Text="When the levels at both ends don't match the fall:"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="DimGray"
+                                   Text="Routes are listed both ways: with the fall adjusted to suit, and with the fall kept plus a vertical drop."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Adjust between  1 :" VerticalAlignment="Center"
+                                       Margin="0,0,4,0"/>
+                            <TextBox x:Name="steepBox" Width="44"
+                                     ToolTip="Steepest fall allowed when the fall is adjusted"/>
+                            <TextBlock Text="  and  1 :" VerticalAlignment="Center"
+                                       Margin="0,0,4,0"/>
+                            <TextBox x:Name="flatBox" Width="44"
+                                     ToolTip="Flattest fall allowed when the fall is adjusted"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Drop type:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <RadioButton x:Name="rbDropVertical" GroupName="dropkind" Margin="0,2,12,2"
+                                         Content="Vertical"
+                                         ToolTip="A truly vertical drop. Its bends are a little under 90&#x00B0; (about 88.6&#x00B0; at 1:40)."/>
+                            <RadioButton x:Name="rbDrop45" GroupName="dropkind"
+                                         Content="45&#x00B0;"
+                                         ToolTip="A drop at 45&#x00B0; to the sloping pipes, so standard 45&#x00B0; bends fit. Needs some run in plan as well as height."/>
+                        </StackPanel>
+                        <TextBlock Text="Put a drop:" Margin="0,6,0,0"/>
+                        <RadioButton x:Name="rbDropStart" GroupName="drop" Margin="12,2,0,2"
+                                     Content="Near the picked pipe"/>
+                        <RadioButton x:Name="rbDropEnd" GroupName="drop" Margin="12,2,0,2"
+                                     Content="Near the target"/>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="Bend angles allowed (in plan)">
+                    <StackPanel>
+                        <WrapPanel>
+                            <CheckBox x:Name="cb15" Content="15&#x00B0;"/>
+                            <CheckBox x:Name="cb30" Content="30&#x00B0;"/>
+                            <CheckBox x:Name="cb45" Content="45&#x00B0;"/>
+                            <CheckBox x:Name="cb60" Content="60&#x00B0;"/>
+                            <CheckBox x:Name="cb90" Content="90&#x00B0;"/>
+                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <CheckBox x:Name="cbCustom" Content="Custom:" VerticalAlignment="Center"/>
+                            <TextBox x:Name="customBox" Width="50" Text="22.5"/>
+                            <TextBlock Text=" &#x00B0;" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <CheckBox x:Name="cbAuto" Margin="0,6,0,2"
+                                  Content="The last bend may be any angle needed"
+                                  ToolTip="Lets a two-bend route finish the turn with whatever angle is needed (e.g. 30&#x00B0; then 60&#x00B0;), if an elbow can make it."/>
+                        <CheckBox x:Name="flipToggle"
+                                  Content="Put the bends near the target"
+                                  ToolTip="Unticked: bend as close to the picked pipe as possible. Ticked: as close to the target as possible."/>
+                        <TextBlock TextWrapping="Wrap" Foreground="DimGray" Margin="0,4,0,0"
+                                   Text="Greyed-out angles can't be made with this pipe type. Hover over one to see why."/>
+                    </StackPanel>
+                </GroupBox>
+
+                <CheckBox x:Name="insulationToggle" Content="Add matching insulation"
+                          Margin="2,0,0,8"/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- ================= Right: preview, options, summary ================= -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="110"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Border Grid.Row="0" BorderBrush="LightGray" BorderThickness="1"
+                    Background="White" HorizontalAlignment="Left">
+                <Canvas x:Name="previewCanvas" Width="660" Height="330"
+                        ClipToBounds="True"/>
+            </Border>
+
+            <TextBlock Grid.Row="1" Text="Route options (click one to preview it)"
+                       FontWeight="SemiBold" Margin="0,8,0,2"/>
+            <ListBox Grid.Row="2" x:Name="optionsList"/>
+
+            <TextBlock Grid.Row="3" x:Name="statusText" TextWrapping="Wrap"
+                       Margin="0,6,0,6" FontWeight="SemiBold"/>
+
+            <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="110"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Style="{StaticResource Label}" Text="Target:"/>
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="targetText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="System Type:"/>
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="systemText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="Pipe Type:"/>
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="typeText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="3" Style="{StaticResource Label}" Text="Size:"/>
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="sizeText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="4" Style="{StaticResource Label}" Text="Fall:"/>
+                    <TextBlock Grid.Row="4" Grid.Column="1" x:Name="fallText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="5" Style="{StaticResource Label}" Text="Levels:"/>
+                    <TextBlock Grid.Row="5" Grid.Column="1" x:Name="levelsText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="6" Style="{StaticResource Label}" Text="Fittings:"/>
+                    <TextBlock Grid.Row="6" Grid.Column="1" x:Name="elbowText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="7" Style="{StaticResource Label}" Text="New elements:"/>
+                    <TextBlock Grid.Row="7" Grid.Column="1" x:Name="countsText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="8" Style="{StaticResource Label}" Text="Insulation:"/>
+                    <TextBlock Grid.Row="8" Grid.Column="1" x:Name="insulationText" Style="{StaticResource Value}"/>
+                    <TextBlock Grid.Row="9" Style="{StaticResource Label}" Text="Notes:"/>
+                    <TextBlock Grid.Row="9" Grid.Column="1" x:Name="notesText" Style="{StaticResource Value}"/>
+                </Grid>
+            </ScrollViewer>
+
+            <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right"
+                        Margin="0,8,0,0">
+                <Button x:Name="acceptButton" Content="Accept" Width="90" Height="28"
+                        Margin="0,0,8,0" IsDefault="True"/>
+                <Button x:Name="cancelButton" Content="Cancel" Width="90" Height="28"
+                        IsCancel="True"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
