@@ -119,6 +119,9 @@ FLATTEST_DEFAULT = 100
 JUNCTION_ANGLES = [45.0, 87.5, 90.0]   # branch-to-main angles offered
 DEFAULT_JUNCTION = 45.0
 MIN_STRAIGHT_MM = 50.0      # shortest straight pipe allowed between fittings
+#                             (the dialog's starting value; the user can change
+#                             it, but not below SMALLEST_STRAIGHT_MM)
+SMALLEST_STRAIGHT_MM = 5.0  # Revit can't reliably fit elbows to shorter pipes
 LEVEL_TOLERANCE_MM = 2.0    # height mismatch the fall can absorb unnoticed
 LINE_TOLERANCE_MM = 1.0     # pipes this close count as in line
 ANGLE_TOLERANCE_DEG = 0.5   # a fitting must come out within this angle
@@ -787,10 +790,11 @@ class DrainageDialog(forms.WPFWindow):
         self.slope_box = c("slopeBox")
         self.steep_box = c("steepBox")
         self.flat_box = c("flatBox")
-        self.rb_drop_start = c("rbDropStart")
-        self.rb_drop_end = c("rbDropEnd")
-        self.rb_drop_vertical = c("rbDropVertical")
-        self.rb_drop_45 = c("rbDrop45")
+        self.cb_drop_start = c("cbDropStart")
+        self.cb_drop_end = c("cbDropEnd")
+        self.cb_drop_vertical = c("cbDropVertical")
+        self.cb_drop_45 = c("cbDrop45")
+        self.min_len_box = c("minLenBox")
         self.angle_boxes = [(deg, c("cb{0}".format(deg)))
                             for deg in PRESET_ANGLES]
         self.cb_custom = c("cbCustom")
@@ -862,8 +866,17 @@ class DrainageDialog(forms.WPFWindow):
                 DEFAULT_SLOPE) if DEFAULT_SLOPE in SLOPE_PRESETS else 0
         self.steep_box.Text = dg._num(STEEPEST_DEFAULT)
         self.flat_box.Text = dg._num(FLATTEST_DEFAULT)
-        self.rb_drop_end.IsChecked = True
-        self.rb_drop_vertical.IsChecked = True
+        # Try every drop position and type: a route that only works one way
+        # (e.g. a small drop that only a 45 degree drop can make) is found.
+        for box in (self.cb_drop_start, self.cb_drop_end,
+                    self.cb_drop_vertical, self.cb_drop_45):
+            box.IsChecked = True
+        self.min_len_box.Text = dg._num(MIN_STRAIGHT_MM)
+        self.min_len_box.ToolTip = (
+            u"The shortest straight length of new pipe between two fittings "
+            u"(and the least of an existing pipe left behind a fitting). "
+            u"Lower it to squeeze fittings closer together; {0} mm at "
+            u"least.".format(dg._num(SMALLEST_STRAIGHT_MM)))
 
         # --- Water flows ----------------------------------------------------
         self._set_flow(ctx.default_flow(self.mode))
@@ -895,13 +908,12 @@ class DrainageDialog(forms.WPFWindow):
 
         # --- Recalculate whenever something changes -------------------------
         for control in (self.rb_end, self.rb_junction, self.rb_flow_target,
-                        self.rb_flow_source, self.rb_drop_start,
-                        self.rb_drop_end, self.rb_drop_vertical,
-                        self.rb_drop_45):
+                        self.rb_flow_source):
             control.Checked += self._on_change
         for control in [box for _, box in self.angle_boxes] + [
                 self.cb_custom, self.cb_auto, self.flip, self.cb_reverse,
-                self.cb_trim]:
+                self.cb_trim, self.cb_drop_start, self.cb_drop_end,
+                self.cb_drop_vertical, self.cb_drop_45]:
             control.Checked += self._on_change
             control.Unchecked += self._on_change
         self.junction_combo.SelectionChanged += self._on_change
@@ -909,6 +921,7 @@ class DrainageDialog(forms.WPFWindow):
         self.slope_box.TextChanged += self._on_slope_text
         self.steep_box.TextChanged += self._on_change
         self.flat_box.TextChanged += self._on_change
+        self.min_len_box.TextChanged += self._on_change
         self.custom_box.TextChanged += self._on_custom_text
         self.options_list.SelectionChanged += self._on_option
         self.accept_button.Click += self._on_accept
@@ -997,6 +1010,35 @@ class DrainageDialog(forms.WPFWindow):
                 angles.append(value)
         return angles
 
+    def _min_len(self):
+        """(shortest straight, in Revit units, None) or (None, reason)."""
+        value = ratio_value(self.min_len_box.Text)
+        if value is None:
+            return None, ("Type the shortest pipe between fittings in mm, "
+                          "e.g. 50.")
+        if value < SMALLEST_STRAIGHT_MM:
+            return None, (u"The shortest pipe between fittings must be at "
+                          u"least {0} mm: Revit can't fit elbows to shorter "
+                          u"pipes.".format(dg._num(SMALLEST_STRAIGHT_MM)))
+        return rc.mm_to_internal(value), None
+
+    def _drops(self):
+        """([positions], [types]) of drop ticked, or a reason."""
+        ats = []
+        if self.cb_drop_start.IsChecked == True:
+            ats.append(dg.DROP_START)
+        if self.cb_drop_end.IsChecked == True:
+            ats.append(dg.DROP_END)
+        kinds = []
+        if self.cb_drop_vertical.IsChecked == True:
+            kinds.append(dg.DROP_VERTICAL)
+        if self.cb_drop_45.IsChecked == True:
+            kinds.append(dg.DROP_45)
+        if not ats or not kinds:
+            return None, None, ("Tick at least one drop type and one place "
+                                "to put a drop.")
+        return ats, kinds, None
+
     def _junction_angle(self):
         index = self.junction_combo.SelectedIndex
         if 0 <= index < len(self.junction_angles):
@@ -1028,6 +1070,8 @@ class DrainageDialog(forms.WPFWindow):
         problem = problem or why
         slope_range, why = self._range()
         problem = problem or why
+        min_len, why = self._min_len()
+        problem = problem or why
         allowed = self._allowed()
         try:
             if junction:
@@ -1040,10 +1084,15 @@ class DrainageDialog(forms.WPFWindow):
             problem = problem or u"{0}".format(ex)
         both_fixed = ctx.source.kind == dg.END_LINE and self.target is not \
             None and self.target.kind in (dg.END_LINE, dg.END_MAIN)
-        for control in (self.rb_drop_start, self.rb_drop_end,
-                        self.rb_drop_vertical, self.rb_drop_45,
+        for control in (self.cb_drop_start, self.cb_drop_end,
+                        self.cb_drop_vertical, self.cb_drop_45,
                         self.steep_box, self.flat_box):
             control.IsEnabled = both_fixed
+        drop_ats, drop_kinds, why = self._drops()
+        if both_fixed:
+            problem = problem or why
+        if not drop_ats:
+            drop_ats, drop_kinds = [dg.DROP_END], [dg.DROP_VERTICAL]
         if not allowed and problem is None:
             problem = ("Tick at least one bend angle (greyed-out angles can't "
                        "be made with this pipe type - hover to see why).")
@@ -1052,15 +1101,12 @@ class DrainageDialog(forms.WPFWindow):
         if problem is None:
             flow = 1 if self.rb_flow_target.IsChecked == True else -1
             st = dg.Settings(
-                slope, flow, slope_range,
-                dg.DROP_START if self.rb_drop_start.IsChecked == True
-                else dg.DROP_END,
-                ctx.min_len, self.flip.IsChecked == True,
+                slope, flow, slope_range, drop_ats[0], min_len,
+                self.flip.IsChecked == True,
                 rc.mm_to_internal(LEVEL_TOLERANCE_MM),
                 rc.mm_to_internal(LINE_TOLERANCE_MM), ctx.fmt,
-                dg.DROP_45 if self.rb_drop_45.IsChecked == True
-                else dg.DROP_VERTICAL,
-                self.cb_trim.IsChecked == True)
+                drop_kinds[0], self.cb_trim.IsChecked == True,
+                drop_ats=drop_ats, drop_kinds=drop_kinds)
             self.settings = st
             try:
                 routes = dg.route_options(ctx.source, self.target, st,
