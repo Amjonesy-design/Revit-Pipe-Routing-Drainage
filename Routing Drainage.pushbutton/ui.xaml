@@ -74,7 +74,7 @@
                         <TextBlock Margin="0,10,0,2" TextWrapping="Wrap" FontWeight="SemiBold"
                                    Text="When the levels at both ends don't match the fall:"/>
                         <TextBlock TextWrapping="Wrap" Foreground="DimGray"
-                                   Text="Routes are listed both ways: with the fall adjusted to suit, and with the fall kept plus a vertical drop."/>
+                                   Text="Routes are listed both ways: with the fall adjusted to suit, and with the fall kept plus a drop. Every drop type and position ticked below is tried and listed."/>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <TextBlock Text="Adjust between  1 :" VerticalAlignment="Center"
                                        Margin="0,0,4,0"/>
@@ -86,19 +86,19 @@
                                      ToolTip="Flattest fall allowed when the fall is adjusted"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                            <TextBlock Text="Drop type:" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <RadioButton x:Name="rbDropVertical" GroupName="dropkind" Margin="0,2,12,2"
-                                         Content="Vertical"
-                                         ToolTip="A truly vertical drop. Its bends are a little under 90&#x00B0; (about 88.6&#x00B0; at 1:40)."/>
-                            <RadioButton x:Name="rbDrop45" GroupName="dropkind"
-                                         Content="45&#x00B0;"
-                                         ToolTip="A drop at 45&#x00B0; to the sloping pipes, so standard 45&#x00B0; bends fit. Needs some run in plan as well as height."/>
+                            <TextBlock Text="Drop types:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <CheckBox x:Name="cbDropVertical" Margin="0,2,12,2"
+                                      Content="Vertical"
+                                      ToolTip="A truly vertical drop. Its bends are a little under 90&#x00B0; (about 88.6&#x00B0; at 1:40), so it needs the most height: about two bends' worth."/>
+                            <CheckBox x:Name="cbDrop45"
+                                      Content="45&#x00B0;"
+                                      ToolTip="A drop at 45&#x00B0; to the sloping pipes, so standard 45&#x00B0; bends fit. Needs some run in plan, but much less height than a vertical drop: use it for small drops."/>
                         </StackPanel>
                         <TextBlock Text="Put a drop:" Margin="0,6,0,0"/>
-                        <RadioButton x:Name="rbDropStart" GroupName="drop" Margin="12,2,0,2"
-                                     Content="Near the picked pipe"/>
-                        <RadioButton x:Name="rbDropEnd" GroupName="drop" Margin="12,2,0,2"
-                                     Content="Near the target"/>
+                        <CheckBox x:Name="cbDropStart" Margin="12,2,0,2"
+                                  Content="Near the picked pipe"/>
+                        <CheckBox x:Name="cbDropEnd" Margin="12,2,0,2"
+                                  Content="Near the target"/>
                     </StackPanel>
                 </GroupBox>
 
@@ -127,9 +127,19 @@
                     </StackPanel>
                 </GroupBox>
 
-                <GroupBox Header="Existing pipes">
-                    <CheckBox x:Name="cbTrim" Content="Shorten existing pipes if needed"
-                              ToolTip="Lets the picked pipe and the target pipe be cut back from their open ends (as well as lengthened) to make room for the fittings. Routes that don't need it are listed first; cut-backs show dashed red in the preview."/>
+                <GroupBox Header="Straight pipes">
+                    <StackPanel>
+                        <CheckBox x:Name="cbTrim" Content="Shorten existing pipes if needed"
+                                  ToolTip="Lets the picked pipe and the target pipe be cut back from their open ends (as well as lengthened) to make room for the fittings. Routes that don't need it are listed first; cut-backs show dashed red in the preview."/>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                            <TextBlock Text="Shortest pipe between fittings:" VerticalAlignment="Center"
+                                       Margin="0,0,6,0"/>
+                            <TextBox x:Name="minLenBox" Width="44"/>
+                            <TextBlock Text=" mm" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock TextWrapping="Wrap" Foreground="DimGray" Margin="0,2,0,0"
+                                   Text="Lower it to fit fittings almost back-to-back in tight spots (5 mm at least)."/>
+                    </StackPanel>
                 </GroupBox>
                 <CheckBox x:Name="insulationToggle" Content="Add matching insulation"
                           Margin="2,0,0,8"/>

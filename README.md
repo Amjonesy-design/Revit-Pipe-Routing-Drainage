@@ -30,12 +30,19 @@ Works with Revit 2023 - 2027 on pyRevit (IronPython 2.7 or CPython 3).
    angles allowed, and the drop type (vertical or 45°) and position.
 4. When both ends are at fixed levels the list shows routes both ways:
    * **fall adjusted to suit** (between 1:40 and 1:100 by default), and
-   * **fall kept + a drop** near the picked pipe or near the target.
+   * **fall kept + a drop**. Every drop type (vertical, 45°) and position
+     (near the picked pipe, near the target) that is ticked is tried and
+     listed, all ticked by default. A vertical drop needs two near-90°
+     bends, so small drops (roughly under 300-350 mm on 110 pipe) usually
+     only work as 45° drops.
 5. Tick **Shorten existing pipes if needed** (on by default) to let the
    picked and target pipes be cut back, as well as lengthened, to make room
    for fittings. Routes that don't need it are listed first; cut-backs show
    dashed red in the preview.
-6. Click a route to preview it in plan, 3D (your 3D view's angle, or
+6. **Shortest pipe between fittings** (50 mm by default) can be lowered,
+   to 5 mm at least, to squeeze fittings almost back-to-back in tight
+   spots.
+7. Click a route to preview it in plan, 3D (your 3D view's angle, or
    isometric) and long section, then **Accept**. One Ctrl+Z undoes
    everything.
 

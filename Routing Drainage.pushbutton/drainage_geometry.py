@@ -231,6 +231,12 @@ class Settings(object):
     slope_range  (flattest, steepest) allowed when the fall is adjusted
     drop_at      DROP_START or DROP_END
     drop_kind    DROP_VERTICAL or DROP_45
+    drop_ats     every drop position route_options() should try (default:
+                 just drop_at). Each one is listed as its own route.
+    drop_kinds   every drop type route_options() should try (default: just
+                 drop_kind), e.g. [DROP_VERTICAL, DROP_45]. A vertical drop
+                 needs two near-90 deg bends, so it needs more height than a
+                 45 deg one: trying both finds routes for small drops.
     allow_trim   True = the picked / target pipes may also be SHORTENED
                  (cut back from their open ends) when that makes room for
                  the fittings. Routes that don't need it are preferred.
@@ -244,18 +250,38 @@ class Settings(object):
     def __init__(self, slope, flow=1, slope_range=(0.0, 1.0),
                  drop_at=DROP_END, min_len=0.164, flip=False,
                  level_tol=0.0066, line_tol=0.0033, fmt=None,
-                 drop_kind=DROP_VERTICAL, allow_trim=False):
+                 drop_kind=DROP_VERTICAL, allow_trim=False, drop_ats=None,
+                 drop_kinds=None):
         self.slope = abs(slope)
         self.flow = 1 if flow >= 0 else -1
         self.slope_range = slope_range
         self.drop_at = drop_at
         self.drop_kind = drop_kind
+        self.drop_ats = list(drop_ats) if drop_ats else [drop_at]
+        self.drop_kinds = list(drop_kinds) if drop_kinds else [drop_kind]
         self.allow_trim = allow_trim
         self.min_len = min_len
         self.flip = flip
         self.level_tol = level_tol
         self.line_tol = line_tol
         self.fmt = fmt or _default_fmt
+
+    def with_drop(self, drop_at, drop_kind):
+        """A copy of these settings with one drop position and type."""
+        other = Settings.__new__(Settings)
+        other.__dict__.update(self.__dict__)
+        other.drop_at = drop_at
+        other.drop_kind = drop_kind
+        return other
+
+    def drop_variants(self):
+        """Every (position, type) of drop to try, in the user's order."""
+        found = []
+        for kind in self.drop_kinds:
+            for at in self.drop_ats:
+                if (at, kind) not in found:
+                    found.append((at, kind))
+        return found or [(self.drop_at, self.drop_kind)]
 
 
 class Fittings(object):
@@ -824,9 +850,10 @@ def _solve(route, src, tgt, turns, st, fit, profile):
                                 or gg > steep_g * (1 + 1e-6):
                             raise _Fail(
                                 u"The drop would only be {0}, but at least "
-                                u"{1} is needed for its two bends. Use the "
-                                u"'fall adjusted' option, or change the "
-                                u"fall.".format(st.fmt(abs(need + flow * g *
+                                u"{1} is needed for its two bends. A 45"
+                                u"\u00b0 drop needs less height (tick it "
+                                u"under Drop types), or use the 'fall "
+                                u"adjusted' option.".format(st.fmt(abs(need + flow * g *
                                                           route_len)),
                                                 st.fmt(need_d)))
                         route.notes.append(
@@ -1218,11 +1245,16 @@ def _label(route, src, tgt, st):
 # Every route worth showing
 # =============================================================================
 def route_options(source, target, settings, fittings, allowed, auto=True,
-                  max_bends=3, limit_good=12, limit_bad=4):
+                  max_bends=3, limit_good=16, limit_bad=4):
     """
     All routes for the allowed bend angles, best first: ones that work,
     fewest fittings, shortest. A few that don't work are added at the end
     (with their reasons) so the user can see why.
+
+    Routes with a drop are tried with every drop position and type in
+    settings.drop_ats / settings.drop_kinds (e.g. vertical AND 45 deg, near
+    the picked pipe AND near the target), so a route that only works one
+    of those ways is still found.
     """
     routes = []
     try:
@@ -1231,17 +1263,28 @@ def route_options(source, target, settings, fittings, allowed, auto=True,
         return [Route().fail(failure.message)]
     fixed = source.kind == END_LINE and target.kind in (END_LINE, END_MAIN)
     profiles = [PROFILE_DROP, PROFILE_ADJUST] if fixed else [PROFILE_FALL]
+    variants = settings.drop_variants() if fixed else \
+        [(settings.drop_at, settings.drop_kind)]
     for turns in seqs:
         found = []
+        union = False
         for profile in profiles:
-            route = solve(source, target, turns, settings, fittings, profile)
-            if route.profile == PROFILE_UNION:
-                found = [route]
+            tries = variants if profile == PROFILE_DROP else variants[:1]
+            for drop_at, drop_kind in tries:
+                st = settings.with_drop(drop_at, drop_kind)
+                route = solve(source, target, turns, st, fittings, profile)
+                if route.profile == PROFILE_UNION:
+                    found = [route]
+                    union = True
+                    break
+                if profile == PROFILE_ADJUST and any(
+                        r.ok and r.profile == PROFILE_EXACT for r in found):
+                    continue     # same answer as the exact fit
+                found.append(route)
+                if route.ok and route.profile == PROFILE_EXACT:
+                    break        # no drop needed: the other drops are the same
+            if union:
                 break
-            if profile == PROFILE_ADJUST and found and found[0].ok and \
-                    found[0].profile == PROFILE_EXACT:
-                continue     # same answer as the exact fit
-            found.append(route)
         routes.extend(found)
 
     good = [r for r in routes if r.ok]

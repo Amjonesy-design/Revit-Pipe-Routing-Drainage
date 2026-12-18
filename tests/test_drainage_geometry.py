@@ -387,6 +387,81 @@ def test_shorten_stack_when_route_arrives_low():
     check_route(r, src, stack, st)
 
 
+def _tight_corner():
+    """
+    A real case that found no route: the picked pipe runs out at 45 deg in
+    plan, the target is 0.206 lower and only 0.09 to one side, so a single
+    45 deg bend leaves almost no room before the target. Elbows: 45 deg
+    0.06, the near-90 deg bends of a vertical drop 0.1445.
+    """
+    class Fit(FakeFittings):
+        def elbow(self, angle, vertical=False):
+            if angle <= 0 or angle > 90 + 1e-6:
+                return None
+            if vertical:
+                return 0.1445 if angle > 60 else 0.06
+            if abs(angle - 45) < 0.5:
+                return 0.06
+            if abs(angle - 90) < 0.5:
+                return 0.12
+            return None
+
+    d = (-math.sqrt(0.5), -math.sqrt(0.5))
+    src = dg.Source((0, 0, 0), d, -1 / 80.0, 2.0)
+    tgt = dg.Target(dg.END_LINE, (1.04 * d[0] - 0.09, 1.04 * d[1], -0.206),
+                    (-1, 0), -1 / 80.0, 2.0)
+    return src, tgt, Fit()
+
+
+def test_tight_corner_vertical_drop_only_fails():
+    # What the user saw: only a vertical drop near the target was tried.
+    src, tgt, fit = _tight_corner()
+    st = settings(slope=1 / 80.0, slope_range=(1 / 100.0, 1 / 40.0))
+    routes = dg.route_options(src, tgt, st, fit, [45, 90])
+    assert not any(r.ok for r in routes)
+
+
+def test_tight_corner_found_when_every_drop_is_tried():
+    src, tgt, fit = _tight_corner()
+    st = settings(slope=1 / 80.0, slope_range=(1 / 100.0, 1 / 40.0),
+                  drop_ats=[dg.DROP_START, dg.DROP_END],
+                  drop_kinds=[dg.DROP_VERTICAL, dg.DROP_45])
+    routes = dg.route_options(src, tgt, st, fit, [45, 90])
+    good = [r for r in routes if r.ok]
+    assert good, [r.reason for r in routes]
+    best = good[0]
+    # Simplest first: one 45 deg bend in plan + a 45 deg drop (3 fittings).
+    assert best.turns == [-45.0], best.label
+    assert best.drop_kind == dg.DROP_45 and best.drop_at == dg.DROP_START
+    assert best.fitting_count == 3
+    for r in good:
+        check_route(r, src, tgt, st.with_drop(r.drop_at or dg.DROP_END,
+                                              r.drop_kind))
+
+
+def test_settings_drop_variants():
+    st = settings(drop_ats=[dg.DROP_START, dg.DROP_END],
+                  drop_kinds=[dg.DROP_VERTICAL, dg.DROP_45])
+    assert len(st.drop_variants()) == 4
+    assert settings().drop_variants() == [(dg.DROP_END, dg.DROP_VERTICAL)]
+    copy = st.with_drop(dg.DROP_START, dg.DROP_45)
+    assert copy.drop_at == dg.DROP_START and st.drop_at == dg.DROP_END
+
+
+def test_shorter_min_straight_lets_bends_closer():
+    # Two 45 deg bends 0.15 apart (plan): too close with 0.05 of pipe
+    # between the elbows (0.06 + 0.06 + 0.05 = 0.17), fine with 0.005.
+    src = dg.Source((0, 0, 0), (1, 0), 0.0, 3.0)
+    off = 0.15 * math.sqrt(0.5)
+    tgt = dg.Target(dg.END_LINE, (2.0, off, -0.003), (1, 0), 0.0, 3.0)
+    st = settings(slope=1 / 40.0)
+    r = dg.solve(src, tgt, [45, -45], st, FakeFittings(), dg.PROFILE_ADJUST)
+    assert not r.ok
+    st = settings(slope=1 / 40.0, min_len=0.005)
+    r = dg.solve(src, tgt, [45, -45], st, FakeFittings(), dg.PROFILE_ADJUST)
+    assert r.ok, r.reason
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in sorted(globals().items()):
